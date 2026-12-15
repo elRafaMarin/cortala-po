@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Silueta monocromática: auricular + mano en alto (zona segura 66dp: 21..87) -->
+    <!-- Auricular telefónico -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34.5,39.5L40.5,36.2C42.0,35.4 43.9,36.0 44.7,37.5L48.3,44.2C49.0,45.6 48.6,47.3 47.3,48.1L43.8,50.5C45.3,54.9 48.5,58.6 52.8,60.7L55.5,57.4C56.5,56.2 58.2,55.9 59.6,56.7L66.0,60.5C67.4,61.4 67.9,63.3 67.0,64.8L63.5,70.5C62.1,72.8 59.2,73.9 56.5,73.0C42.2,68.2 31.8,56.3 30.8,43.0C30.6,41.4 32.2,40.7 34.5,39.5Z" />
+    <!-- Destellos de corte -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48.5,35.0L50.8,29.0L53.0,30.2L49.8,35.6Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52.5,37.5L57.5,33.5L58.9,35.3L53.4,38.7Z" />
+    <!-- Mano deteniendo la llamada -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62.5,33.0C63.6,33.0 64.5,33.9 64.5,35.0V45.5H66.0V31.5C66.0,30.4 66.9,29.5 68.0,29.5C69.1,29.5 70.0,30.4 70.0,31.5V45.5H71.5V33.0C71.5,31.9 72.4,31.0 73.5,31.0C74.6,31.0 75.5,31.9 75.5,33.0V46.5H77.0V36.8C77.0,35.8 77.8,35.0 78.8,35.0C79.8,35.0 80.6,35.8 80.6,36.8V54.0C80.6,61.5 75.4,66.2 68.5,66.2C64.2,66.2 60.5,64.1 57.8,60.3L52.8,52.8C52.0,51.7 52.3,50.2 53.4,49.5C54.5,48.8 55.9,49.1 56.7,50.1L60.5,54.8V35.0C60.5,33.9 61.4,33.0 62.5,33.0Z" />
+</vector>
