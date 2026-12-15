@@ -1,5 +1,7 @@
 package cl.raphology.cortala.ui.screens.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -18,15 +20,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,23 +43,36 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.raphology.cortala.domain.model.CountryCallingOption
 import cl.raphology.cortala.domain.model.DeviceInfo
+import cl.raphology.cortala.domain.model.ProtectionPreferences
 import cl.raphology.cortala.domain.model.ServiceRequirementsStatus
 import cl.raphology.cortala.ui.components.CortalaBrandMark
 import cl.raphology.cortala.ui.theme.StatusSuccessContainerDark
@@ -63,6 +84,9 @@ import cl.raphology.cortala.ui.theme.StatusWarningContainerLight
 import cl.raphology.cortala.ui.theme.StatusWarningContentDark
 import cl.raphology.cortala.ui.theme.StatusWarningContentLight
 import cl.raphology.cortala.util.PermissionHelper
+import java.time.LocalDate
+
+private const val GITHUB_REPO_URL = "https://github.com/elRafaMarin/cortala-po"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +97,38 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showCountryDialog by rememberSaveable { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToAction { json ->
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("No se pudo abrir el archivo de destino")
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackupFromAction {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+                    ?: error("No se pudo leer el archivo seleccionado")
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refresh(context)
@@ -82,6 +138,7 @@ fun SettingsScreen(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -108,6 +165,26 @@ fun SettingsScreen(
                 PermissionsSummaryCard(
                     status = uiState.requirementsStatus,
                     onClick = onNavigateToPermissions
+                )
+            }
+
+            item {
+                RegionalFilterCard(
+                    preferences = uiState.preferences,
+                    onSelectCountryClick = { showCountryDialog = true },
+                    onToggleBlockInternational = viewModel::setBlockInternationalEnabled
+                )
+            }
+
+            item {
+                BackupRestoreCard(
+                    onExportClick = {
+                        val fileName = "cortala_po_respaldo_${LocalDate.now()}.json"
+                        exportLauncher.launch(fileName)
+                    },
+                    onImportClick = {
+                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }
                 )
             }
 
@@ -150,6 +227,17 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(4.dp))
             }
         }
+    }
+
+    if (showCountryDialog) {
+        CountryPickerDialog(
+            currentCode = uiState.preferences.countryCallingCode,
+            onDismiss = { showCountryDialog = false },
+            onSelect = { code ->
+                viewModel.setCountryCallingCode(code)
+                showCountryDialog = false
+            }
+        )
     }
 }
 
@@ -431,7 +519,8 @@ private fun SystemOptimizationCard(
 
 @Composable
 private fun AboutAppCard(deviceInfo: DeviceInfo?) {
-    val version = deviceInfo?.appVersion ?: "1.0.0"
+    val version = deviceInfo?.appVersion ?: "1.1.0"
+    val uriHandler = LocalUriHandler.current
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -488,7 +577,232 @@ private fun AboutAppCard(deviceInfo: DeviceInfo?) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                OutlinedButton(
+                    onClick = { runCatching { uriHandler.openUri(GITHUB_REPO_URL) } },
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Ver repositorio en GitHub")
+                }
             }
         }
     }
+}
+
+@Composable
+private fun RegionalFilterCard(
+    preferences: ProtectionPreferences,
+    onSelectCountryClick: () -> Unit,
+    onToggleBlockInternational: (Boolean) -> Unit
+) {
+    val currentCountryLabel = CountryCallingOption.PRESETS
+        .firstOrNull { it.callingCode == preferences.countryCallingCode }
+        ?.let { "${it.countryName} (${it.callingCode})" }
+        ?: "Personalizado (${preferences.countryCallingCode})"
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "País y filtro internacional",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "País base: $currentCountryLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onSelectCountryClick,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Cambiar")
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Bloquear llamadas internacionales",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Rechaza llamadas con prefijo extranjero distinto a ${preferences.countryCallingCode} (si no están en contactos).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = preferences.blockInternationalCalls,
+                        onCheckedChange = onToggleBlockInternational
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BackupRestoreCard(
+    onExportClick: () -> Unit,
+    onImportClick: () -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Respaldo local (JSON)",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "Exporta o restaura tu Lista Negra, Lista Blanca y preferencias sin depender de servidores externos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onExportClick,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudUpload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Exportar JSON")
+                    }
+                    OutlinedButton(
+                        onClick = onImportClick,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Importar JSON")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountryPickerDialog(
+    currentCode: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Seleccionar país base") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(CountryCallingOption.PRESETS) { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(option.callingCode) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = option.callingCode == currentCode,
+                            onClick = { onSelect(option.callingCode) }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${option.countryName} (${option.callingCode})",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
 }

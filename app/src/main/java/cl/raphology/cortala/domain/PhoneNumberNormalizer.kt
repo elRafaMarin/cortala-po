@@ -1,7 +1,9 @@
 package cl.raphology.cortala.domain
 
+import cl.raphology.cortala.domain.model.ProtectionPreferences
+
 /**
- * Representación normalizada de un número telefónico bajo el esquema de numeración de Chile.
+ * Representación normalizada de un número telefónico respecto al código de país configurado.
  */
 data class NormalizedPhone(
     val originalCleaned: String,
@@ -9,7 +11,8 @@ data class NormalizedPhone(
 )
 
 /**
- * Utilidades de limpieza y normalización de números telefónicos para formato Chile (+56 / 56).
+ * Utilidades de limpieza, normalización y evaluación de números telefónicos.
+ * Por defecto opera con el código de país de Chile (+56 / 56), configurable para otros países.
  */
 object PhoneNumberNormalizer {
 
@@ -25,13 +28,32 @@ object PhoneNumberNormalizer {
     }
 
     /**
-     * Limpia el número y genera su versión normalizada sin el código de país chileno (+56 o 56).
+     * Normaliza un código de país a formato "+XX" (ej. "56" -> "+56").
      */
-    fun normalizeChile(raw: String): NormalizedPhone {
+    fun normalizeCountryCode(rawCode: String): String {
+        val digits = rawCode.filter { it.isDigit() }
+        return if (digits.isEmpty()) ProtectionPreferences.DEFAULT_COUNTRY_CODE else "+$digits"
+    }
+
+    /**
+     * Limpia el número y genera su versión normalizada sin el código de país configurado.
+     */
+    fun normalize(
+        raw: String,
+        countryCallingCode: String = ProtectionPreferences.DEFAULT_COUNTRY_CODE
+    ): NormalizedPhone {
         val cleaned = clean(raw)
+        val codeWithPlus = normalizeCountryCode(countryCallingCode)
+        val codeDigits = codeWithPlus.removePrefix("+")
+        val internationalDoubleZero = "00$codeDigits"
+
         val withoutCountryCode = when {
-            cleaned.startsWith("+56") -> cleaned.removePrefix("+56")
-            cleaned.startsWith("56") && cleaned.length > 2 -> cleaned.removePrefix("56")
+            cleaned.startsWith(codeWithPlus) && cleaned.length > codeWithPlus.length ->
+                cleaned.removePrefix(codeWithPlus)
+            cleaned.startsWith(internationalDoubleZero) && cleaned.length > internationalDoubleZero.length ->
+                cleaned.removePrefix(internationalDoubleZero)
+            cleaned.startsWith(codeDigits) && cleaned.length > codeDigits.length ->
+                cleaned.removePrefix(codeDigits)
             else -> cleaned
         }
         return NormalizedPhone(
@@ -41,27 +63,61 @@ object PhoneNumberNormalizer {
     }
 
     /**
-     * Evalúa si el número entrante (original limpio o normalizado sin +56/56) coincide con
-     * el prefijo o número completo configurado en una regla.
+     * Alias de compatibilidad para normalización con formato Chile (+56 / 56).
      */
-    fun matchesRule(incoming: NormalizedPhone, rulePrefixOrNumber: String): Boolean {
+    fun normalizeChile(raw: String): NormalizedPhone {
+        return normalize(raw, ProtectionPreferences.DEFAULT_COUNTRY_CODE)
+    }
+
+    /**
+     * Determina si un número entrante corresponde a una llamada internacional (prefijo '+' o '00'
+     * distinto al código de país configurado por el usuario).
+     */
+    fun isInternationalNumber(
+        incoming: NormalizedPhone,
+        countryCallingCode: String = ProtectionPreferences.DEFAULT_COUNTRY_CODE
+    ): Boolean {
+        val cleaned = incoming.originalCleaned
+        if (cleaned.isEmpty()) return false
+        val codeWithPlus = normalizeCountryCode(countryCallingCode)
+        val codeDigits = codeWithPlus.removePrefix("+")
+
+        return when {
+            cleaned.startsWith("+") -> !cleaned.startsWith(codeWithPlus)
+            cleaned.startsWith("00") && cleaned.length > 4 -> !cleaned.startsWith("00$codeDigits")
+            else -> false
+        }
+    }
+
+    /**
+     * Evalúa si el número entrante (original limpio o normalizado sin código de país) coincide con
+     * el prefijo o número completo configurado en una regla de Lista Negra.
+     */
+    fun matchesRule(
+        incoming: NormalizedPhone,
+        rulePrefixOrNumber: String,
+        countryCallingCode: String = ProtectionPreferences.DEFAULT_COUNTRY_CODE
+    ): Boolean {
         val cleanRule = clean(rulePrefixOrNumber)
         if (cleanRule.isEmpty()) return false
 
         if (incoming.originalCleaned.startsWith(cleanRule)) return true
         if (incoming.withoutCountryCode.startsWith(cleanRule)) return true
 
-        // Si la regla incluye explícitamente +56 (ej. "+56 9 1234 5678"), también comparamos
-        // contra la versión local por si el operador entrega el número sin código de país.
-        if (cleanRule.startsWith("+56") && cleanRule.length > 3) {
-            val localRule = cleanRule.removePrefix("+56")
+        val codeWithPlus = normalizeCountryCode(countryCallingCode)
+        val codeDigits = codeWithPlus.removePrefix("+")
+
+        // Si la regla incluye explícitamente el código de país (ej. "+56 9 1234 5678"),
+        // también comparamos contra la versión local por si el operador omite el código.
+        if (cleanRule.startsWith(codeWithPlus) && cleanRule.length > codeWithPlus.length) {
+            val localRule = cleanRule.removePrefix(codeWithPlus)
             if (incoming.withoutCountryCode.startsWith(localRule)) return true
         }
 
-        // Si la regla es un número largo que inicia con 56 (ej. "56912345678"), extraemos el
-        // número local sin afectar prefijos cortos que pudieran empezar con 56.
-        if (cleanRule.startsWith("56") && cleanRule.length >= 10) {
-            val localRule = cleanRule.removePrefix("56")
+        // Si la regla es un número largo que inicia con los dígitos del país (ej. "56912345678"),
+        // extraemos la parte local sin afectar prefijos cortos que empiecen con esos dígitos.
+        if (cleanRule.startsWith(codeDigits) && cleanRule.length >= codeDigits.length + 8) {
+            val localRule = cleanRule.removePrefix(codeDigits)
             if (incoming.withoutCountryCode.startsWith(localRule)) return true
         }
 
@@ -69,8 +125,24 @@ object PhoneNumberNormalizer {
     }
 
     /**
-     * Valida y limpia una entrada individual para guardarla como regla.
-     * Retorna null si la entrada está vacía o no contiene dígitos válidos.
+     * Evalúa coincidencia exacta de un número contra una entrada de Lista Blanca (Excepciones),
+     * tolerando diferencias de formato (+56 vs local).
+     */
+    fun matchesExactNumber(
+        incoming: NormalizedPhone,
+        allowedNumber: String,
+        countryCallingCode: String = ProtectionPreferences.DEFAULT_COUNTRY_CODE
+    ): Boolean {
+        val allowedNormalized = normalize(allowedNumber, countryCallingCode)
+        if (allowedNormalized.originalCleaned.isEmpty()) return false
+
+        return incoming.originalCleaned == allowedNormalized.originalCleaned ||
+            (incoming.withoutCountryCode.isNotEmpty() &&
+                incoming.withoutCountryCode == allowedNormalized.withoutCountryCode)
+    }
+
+    /**
+     * Valida y limpia una entrada individual para guardarla como regla o número permitido.
      */
     fun sanitizeRuleInput(raw: String): String? {
         val cleaned = clean(raw)

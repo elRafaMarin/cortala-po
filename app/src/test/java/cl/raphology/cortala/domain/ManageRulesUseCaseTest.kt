@@ -1,9 +1,11 @@
 package cl.raphology.cortala.domain
 
 import cl.raphology.cortala.domain.model.AddRuleResult
+import cl.raphology.cortala.domain.model.AllowedNumber
 import cl.raphology.cortala.domain.model.BlockedCallLog
 import cl.raphology.cortala.domain.model.BlockedRule
 import cl.raphology.cortala.domain.model.BulkImportResult
+import cl.raphology.cortala.domain.model.ProtectionPreferences
 import cl.raphology.cortala.domain.repository.CallBlockerRepository
 import cl.raphology.cortala.domain.usecase.ManageRulesUseCase
 import kotlinx.coroutines.flow.Flow
@@ -98,35 +100,68 @@ class ManageRulesUseCaseTest {
     private class FakeCallBlockerRepository : CallBlockerRepository {
 
         private var nextRuleId = 1
+        private var nextAllowedId = 1
         private var nextLogId = 1
 
         private val rulesFlow = MutableStateFlow<List<BlockedRule>>(emptyList())
+        private val allowedFlow = MutableStateFlow<List<AllowedNumber>>(emptyList())
         private val logsFlow = MutableStateFlow<List<BlockedCallLog>>(emptyList())
-        private val blockUnknownFlow = MutableStateFlow(false)
+        private val prefsFlow = MutableStateFlow(ProtectionPreferences())
 
         override val allRules: Flow<List<BlockedRule>> = rulesFlow
         override val enabledRulesCount: Flow<Int> = rulesFlow.map { list ->
             list.count { it.isEnabled }
         }
+        override val allAllowedNumbers: Flow<List<AllowedNumber>> = allowedFlow
+        override val allowedNumbersCount: Flow<Int> = allowedFlow.map { it.size }
         override val allLogs: Flow<List<BlockedCallLog>> = logsFlow
         override val totalBlockedCount: Flow<Int> = logsFlow.map { it.size }
-        override val blockUnknownNumbers: Flow<Boolean> = blockUnknownFlow
+        override val blockUnknownNumbers: Flow<Boolean> = prefsFlow.map { it.blockUnknownNumbers }
+        override val protectionPreferences: Flow<ProtectionPreferences> = prefsFlow
 
         override fun observeBlockedCountSince(startOfDayMillis: Long): Flow<Int> {
             return logsFlow.map { logs -> logs.count { it.timestamp >= startOfDayMillis } }
         }
 
+        override suspend fun getProtectionPreferences(): ProtectionPreferences = prefsFlow.value
+
         override suspend fun setBlockUnknownEnabled(enabled: Boolean) {
-            blockUnknownFlow.value = enabled
+            prefsFlow.value = prefsFlow.value.copy(blockUnknownNumbers = enabled)
         }
 
-        override suspend fun isBlockUnknownEnabled(): Boolean = blockUnknownFlow.value
+        override suspend fun setAllowRepeatedCallsEnabled(enabled: Boolean) {
+            prefsFlow.value = prefsFlow.value.copy(allowRepeatedCalls = enabled)
+        }
+
+        override suspend fun setBlockInternationalCallsEnabled(enabled: Boolean) {
+            prefsFlow.value = prefsFlow.value.copy(blockInternationalCalls = enabled)
+        }
+
+        override suspend fun setCountryCallingCode(rawCode: String) {
+            prefsFlow.value = prefsFlow.value.copy(
+                countryCallingCode = PhoneNumberNormalizer.normalizeCountryCode(rawCode)
+            )
+        }
+
+        override suspend fun updateProtectionPreferences(preferences: ProtectionPreferences) {
+            prefsFlow.value = preferences
+        }
+
+        override suspend fun isBlockUnknownEnabled(): Boolean = prefsFlow.value.blockUnknownNumbers
 
         override suspend fun getEnabledRules(): List<BlockedRule> {
             return rulesFlow.value.filter { it.isEnabled }
         }
 
-        override suspend fun addRule(rawPrefixOrNumber: String, rawLabel: String): AddRuleResult {
+        override suspend fun getAllRulesSnapshot(): List<BlockedRule> = rulesFlow.value
+
+        override suspend fun getAllAllowedNumbersSnapshot(): List<AllowedNumber> = allowedFlow.value
+
+        override suspend fun addRule(
+            rawPrefixOrNumber: String,
+            rawLabel: String,
+            isEnabled: Boolean
+        ): AddRuleResult {
             val sanitized = PhoneNumberNormalizer.sanitizeRuleInput(rawPrefixOrNumber)
                 ?: return AddRuleResult.Invalid
 
@@ -146,7 +181,7 @@ class ManageRulesUseCaseTest {
                 id = nextRuleId++,
                 prefixOrNumber = sanitized,
                 label = cleanLabel,
-                isEnabled = true
+                isEnabled = isEnabled
             )
             return AddRuleResult.Added
         }
@@ -202,6 +237,35 @@ class ManageRulesUseCaseTest {
 
         override suspend fun deleteRule(rule: BlockedRule) {
             rulesFlow.value = rulesFlow.value.filterNot { it.id == rule.id }
+        }
+
+        override suspend fun addAllowedNumber(rawPhoneNumber: String, rawLabel: String): AddRuleResult {
+            val sanitized = PhoneNumberNormalizer.sanitizeRuleInput(rawPhoneNumber)
+                ?: return AddRuleResult.Invalid
+            val country = prefsFlow.value.countryCallingCode
+            val norm = PhoneNumberNormalizer.normalize(sanitized, country)
+            if (allowedFlow.value.any { PhoneNumberNormalizer.matchesExactNumber(norm, it.phoneNumber, country) }) {
+                return AddRuleResult.Duplicate
+            }
+            allowedFlow.value = allowedFlow.value + AllowedNumber(
+                id = nextAllowedId++,
+                phoneNumber = sanitized,
+                label = rawLabel.trim().ifEmpty { "Número permitido" },
+                createdAt = System.currentTimeMillis()
+            )
+            return AddRuleResult.Added
+        }
+
+        override suspend fun restoreAllowedNumber(allowedNumber: AllowedNumber) {
+            allowedFlow.value = allowedFlow.value + allowedNumber.copy(id = nextAllowedId++)
+        }
+
+        override suspend fun deleteAllowedNumber(allowedNumber: AllowedNumber) {
+            allowedFlow.value = allowedFlow.value.filterNot { it.id == allowedNumber.id }
+        }
+
+        override suspend fun hasRecentBlockedCall(phoneNumber: String, sinceMillis: Long): Boolean {
+            return logsFlow.value.any { it.phoneNumber == phoneNumber && it.timestamp >= sinceMillis }
         }
 
         override suspend fun recordBlockedCall(

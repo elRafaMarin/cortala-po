@@ -1,5 +1,6 @@
 package cl.raphology.cortala.domain
 
+import cl.raphology.cortala.domain.model.AllowedNumber
 import cl.raphology.cortala.domain.model.BlockedRule
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -116,5 +117,68 @@ class CallScreeningEvaluatorTest {
 
         assertEquals(ScreeningDecision.Allow, evaluator.evaluate("+56 9 4444 1234"))
         assertEquals(ScreeningDecision.Allow, evaluator.evaluate("+56 2 2444 1234"))
+    }
+
+    @Test
+    fun `lista blanca tiene prioridad sobre lista negra y bloqueo de desconocidos`() = runTest {
+        val evaluator = CallScreeningEvaluator(
+            getActiveRules = {
+                listOf(BlockedRule(id = 1, prefixOrNumber = "+5644", label = "Spam", isEnabled = true))
+            },
+            isBlockUnknownEnabled = { true },
+            contactLookup = ContactLookup { ContactLookupResult.NOT_FOUND },
+            getAllowedNumbers = {
+                listOf(AllowedNumber(id = 1, phoneNumber = "+56 44 326 2626", label = "Excepción"))
+            }
+        )
+
+        assertEquals(ScreeningDecision.Allow, evaluator.evaluate("+56443262626"))
+        assertEquals(ScreeningDecision.Allow, evaluator.evaluate("443262626"))
+    }
+
+    @Test
+    fun `llamada repetida dentro de 3 minutos deja pasar desconocido si esta activo`() = runTest {
+        val now = 1_000_000L
+        val evaluatorAllowRepeat = CallScreeningEvaluator(
+            getActiveRules = { emptyList() },
+            isBlockUnknownEnabled = { true },
+            contactLookup = ContactLookup { ContactLookupResult.NOT_FOUND },
+            isAllowRepeatedCallsEnabled = { true },
+            hasRecentBlockedCall = { phone, since ->
+                phone == "+56988887777" && since == now - CallScreeningEvaluator.REPEATED_CALL_WINDOW_MS
+            },
+            currentTimeMillis = { now }
+        )
+        assertEquals(ScreeningDecision.Allow, evaluatorAllowRepeat.evaluate("+56 9 8888 7777"))
+
+        val evaluatorFirstAttempt = CallScreeningEvaluator(
+            getActiveRules = { emptyList() },
+            isBlockUnknownEnabled = { true },
+            contactLookup = ContactLookup { ContactLookupResult.NOT_FOUND },
+            isAllowRepeatedCallsEnabled = { true },
+            hasRecentBlockedCall = { _, _ -> false },
+            currentTimeMillis = { now }
+        )
+        val blocked = evaluatorFirstAttempt.evaluate("+56 9 8888 7777") as ScreeningDecision.Block
+        assertEquals(CallScreeningEvaluator.REASON_UNKNOWN_NUMBER, blocked.reason)
+    }
+
+    @Test
+    fun `bloqueo internacional rechaza extranjeros fuera de contactos y permite locales o contactos`() = runTest {
+        val evaluator = CallScreeningEvaluator(
+            getActiveRules = { emptyList() },
+            isBlockUnknownEnabled = { false },
+            contactLookup = ContactLookup { phone ->
+                if (phone == "+14155550100") ContactLookupResult.FOUND else ContactLookupResult.NOT_FOUND
+            },
+            isBlockInternationalEnabled = { true },
+            getCountryCallingCode = { "+56" }
+        )
+
+        val blockedForeign = evaluator.evaluate("+54 9 11 5555 1234") as ScreeningDecision.Block
+        assertEquals(CallScreeningEvaluator.REASON_INTERNATIONAL_CALL, blockedForeign.reason)
+
+        assertEquals(ScreeningDecision.Allow, evaluator.evaluate("+1 415 555 0100"))
+        assertEquals(ScreeningDecision.Allow, evaluator.evaluate("+56 9 8765 4321"))
     }
 }

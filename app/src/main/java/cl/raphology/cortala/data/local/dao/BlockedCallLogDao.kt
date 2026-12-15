@@ -19,6 +19,9 @@ interface BlockedCallLogDao {
     @Query("SELECT COUNT(*) FROM blocked_call_logs WHERE timestamp >= :startOfDayMillis")
     fun observeBlockedCountSince(startOfDayMillis: Long): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM blocked_call_logs WHERE phoneNumber = :phoneNumber AND timestamp >= :sinceMillis")
+    suspend fun countRecentBlocksForNumber(phoneNumber: String, sinceMillis: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: BlockedCallLogEntity)
 

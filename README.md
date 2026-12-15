@@ -5,16 +5,20 @@ Aplicación nativa Android en **Kotlin** y **Jetpack Compose (Material 3)** para
 - **Nombre de la app:** `¡Córtala Po!`
 - **Paquete / `applicationId`:** `cl.raphology.cortala`
 - **Compatibilidad:** Android 10 (API 29) hasta Android 15 (API 35) y superiores
-- **Versión:** `1.0.0` (`versionCode = 1`)
+- **Versión:** `1.1.0` (`versionCode = 2`)
 - **Autor:** `Raphology (@elRafaMarin)`
 
 ## Características principales
 
 - **Filtrado nativo sin interrupciones (`CallScreeningService`):** intercepta llamadas entrantes antes de que suene el teléfono, rechaza el intento y oculta la notificación de llamada perdida manteniendo el registro en el historial.
-- **Normalización para Chile (`+56` / `56`):** compara reglas de prefijos comerciales (ej. `809`, `600`, `44`, `+5644`), códigos de área (`2`, `32`) o números completos contra el número original y su formato local normalizado.
-- **Bloqueo opcional de números desconocidos:** rechaza llamadas de números que no estén en la agenda (`ContactsContract.PhoneLookup`) y números privados/ocultos.
-- **Importación masiva:** permite migrar listas de prefijos o números pegando texto separado por comas, punto y coma o saltos de línea.
-- **Diagnóstico del dispositivo:** identifica automáticamente marca, modelo, capa/sistema operativo, versión de Android/API, parche de seguridad y estado de optimización de batería.
+- **Prioridad inteligente de reglas (`CallScreeningEvaluator`):**
+  1. **Lista Blanca (Excepciones):** números permitidos explícitamente (tienen prioridad máxima sobre cualquier regla de bloqueo y también pueden agregarse en 1 toque desde el **Historial** con *"Permitir este número"*).
+  2. **Lista Negra:** prefijos comerciales (ej. `809`, `600`, `44`, `+5644`), códigos de área (`2`, `32`) o números completos con importación masiva.
+  3. **Filtro internacional:** bloqueo opcional de llamadas con prefijo extranjero distinto al país base configurado (fuera de contactos).
+  4. **Números desconocidos y anti-urgencias:** bloqueo opcional de llamadas fuera de contactos y números privados/ocultos, con opción **"Dejar pasar si insiste (2ª llamada en 3 min)"**.
+- **Normalización multi-país configurable:** soporta país base configurable en **Configuración** (por defecto Chile `+56` / `56`, junto con presets como `+54`, `+51`, `+57`, `+52`, `+34`, `+1`, etc.).
+- **Respaldo local en JSON:** exporta e importa Lista Negra, Lista Blanca y preferencias sin depender de la nube mediante el selector de archivos del sistema (Android SAF).
+- **Tablero interactivo y diagnóstico del dispositivo:** tarjetas KPI animadas en **Inicio** (*Bloqueadas hoy*, *Total histórico*, *Lista Negra*, *Lista Blanca*) que navegan directamente a su vista y filtro correspondiente, más ficha del equipo (marca, modelo, capa/SO, versión de Android/API, parche de seguridad y estado de batería).
 - **Interfaz Material 3:** 4 pestañas principales (**Inicio**, **Reglas**, **Historial**, **Configuración**) + ventana dedicada para gestionar **Permisos y rol del sistema**.
 
 ## Arquitectura y Estructura del Proyecto
@@ -22,13 +26,14 @@ Aplicación nativa Android en **Kotlin** y **Jetpack Compose (Material 3)** para
 El proyecto separa la lógica de negocio pura de las implementaciones de plataforma, persistencia y presentación en `app/src/main/java/cl/raphology/cortala/`:
 
 - **`domain/` (Capa de dominio pura, sin dependencias Android):**
-  - `domain/model/`: modelos inmutables `BlockedRule`, `BlockedCallLog`, `DeviceInfo`, `ServiceRequirementsStatus`, `AddRuleResult` y `BulkImportResult` (`RuleResults.kt`).
-  - `domain/repository/`: contratos `CallBlockerRepository` y `DeviceInfoRepository`.
-  - `domain/usecase/`: `ObserveDashboardMetricsUseCase`, `ManageRulesUseCase`, `ManageHistoryUseCase`, `GetDeviceInfoUseCase` y `EvaluateIncomingCallUseCase`.
+  - `domain/model/`: modelos inmutables `BlockedRule`, `AllowedNumber`, `BlockedCallLog`, `ProtectionPreferences`, `CountryCallingOption`, `BackupPayload`, `RestoreBackupResult`, `DeviceInfo`, `ServiceRequirementsStatus`, `AddRuleResult` y `BulkImportResult`.
+  - `domain/repository/`: contratos `CallBlockerRepository`, `DeviceInfoRepository` y `BackupSerializer`.
+  - `domain/usecase/`: `ObserveDashboardMetricsUseCase`, `ManageRulesUseCase`, `ManageAllowedNumbersUseCase`, `ManageHistoryUseCase`, `GetDeviceInfoUseCase`, `EvaluateIncomingCallUseCase` y `BackupRestoreUseCase`.
   - `domain/PhoneNumberNormalizer.kt` y `domain/CallScreeningEvaluator.kt`.
 - **`data/` (Capa de datos y persistencia local):**
-  - `data/local/`: `AppDatabase` (`cortala_po.db`), entidades `BlockedRuleEntity` y `BlockedCallLogEntity`, y DAOs `BlockedRuleDao` y `BlockedCallLogDao`.
+  - `data/local/`: `AppDatabase` (`cortala_po.db`, Room v2 con `MIGRATION_1_2`), entidades `BlockedRuleEntity`, `AllowedNumberEntity` y `BlockedCallLogEntity`, y DAOs.
   - `data/preferences/`: `UserPreferencesRepository` (`cortala_po_preferences`) sobre Jetpack DataStore Preferences.
+  - `data/backup/`: `JsonBackupSerializer.kt` (serializador/parser JSON puro en Kotlin).
   - `data/mapper/`: `CallBlockerMappers.kt`.
   - `data/repository/DefaultCallBlockerRepository.kt` y `data/device/AndroidDeviceInfoRepository.kt`.
 - **`util/` (Utilidades de plataforma):**
@@ -39,7 +44,7 @@ El proyecto separa la lógica de negocio pura de las implementaciones de platafo
   - `di/AppContainer.kt`: contenedor de inyección de dependencias manual.
 - **`ui/` (Interfaz Jetpack Compose Material 3):**
   - `ui/navigation/CortalaNavGraph.kt`: navegación inferior de 4 pestañas + ruta dedicada `"permissions"`.
-  - `ui/screens/`: `home/`, `rules/`, `history/`, `settings/`, `permissions/`.
+  - `ui/screens/`: `home/`, `rules/` (Lista Negra + Lista Blanca), `history/` (filtro `Todos` / `Hoy` + botón permitir), `settings/` (País/Internacional, Respaldo JSON y Acerca de con enlace a GitHub), `permissions/`.
   - `ui/components/`: `DeviceInfoCard.kt` y `CortalaBrandMark.kt`.
   - `ui/theme/`: soporte de tema claro/oscuro y *Dynamic Color* en Android 12+.
 
@@ -58,12 +63,15 @@ El proyecto separa la lógica de negocio pura de las implementaciones de platafo
 
 ## Pruebas Unitarias
 
-Suite local de **26 pruebas unitarias (`@Test`) en 4 archivos** bajo `app/src/test/java/cl/raphology/cortala/`:
+Suite local de **33 pruebas unitarias (`@Test`) en 7 archivos** bajo `app/src/test/java/cl/raphology/cortala/`:
 
 1. `domain/PhoneNumberNormalizerTest.kt` (**8** `@Test`)
-2. `domain/CallScreeningEvaluatorTest.kt` (**6** `@Test`)
+2. `domain/CallScreeningEvaluatorTest.kt` (**9** `@Test`)
 3. `domain/ManageRulesUseCaseTest.kt` (**4** `@Test`)
 4. `util/DeviceInfoProviderTest.kt` (**8** `@Test`)
+5. `data/backup/JsonBackupSerializerTest.kt` (**2** `@Test`)
+6. `ui/screens/history/HistoryViewModelTest.kt` (**1** `@Test`)
+7. `ui/screens/rules/RulesViewModelTest.kt` (**1** `@Test`)
 
 ## Compilación e Instalación
 

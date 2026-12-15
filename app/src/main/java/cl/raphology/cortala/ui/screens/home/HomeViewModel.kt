@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cl.raphology.cortala.domain.model.DeviceInfo
+import cl.raphology.cortala.domain.model.ProtectionPreferences
 import cl.raphology.cortala.domain.model.ServiceRequirementsStatus
 import cl.raphology.cortala.domain.repository.CallBlockerRepository
 import cl.raphology.cortala.domain.usecase.DashboardMetrics
@@ -34,9 +35,13 @@ data class HomeUiState(
     ),
     val deviceInfo: DeviceInfo? = null,
     val blockUnknownEnabled: Boolean = false,
+    val allowRepeatedCallsEnabled: Boolean = false,
+    val blockInternationalEnabled: Boolean = false,
+    val countryCallingCode: String = ProtectionPreferences.DEFAULT_COUNTRY_CODE,
     val blockedTodayCount: Int = 0,
     val totalBlockedCount: Int = 0,
-    val activeRulesCount: Int = 0
+    val activeRulesCount: Int = 0,
+    val allowedNumbersCount: Int = 0
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,9 +77,13 @@ class HomeViewModel(
             requirementsStatus = status,
             deviceInfo = info,
             blockUnknownEnabled = metrics.blockUnknownEnabled,
+            allowRepeatedCallsEnabled = metrics.allowRepeatedCallsEnabled,
+            blockInternationalEnabled = metrics.blockInternationalEnabled,
+            countryCallingCode = metrics.countryCallingCode,
             blockedTodayCount = metrics.blockedTodayCount,
             totalBlockedCount = metrics.totalBlockedCount,
-            activeRulesCount = metrics.activeRulesCount
+            activeRulesCount = metrics.activeRulesCount,
+            allowedNumbersCount = metrics.allowedNumbersCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -95,6 +104,12 @@ class HomeViewModel(
     fun setBlockUnknownEnabled(enabled: Boolean) {
         viewModelScope.launch {
             callBlockerRepository.setBlockUnknownEnabled(enabled)
+        }
+    }
+
+    fun setAllowRepeatedCallsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            callBlockerRepository.setAllowRepeatedCallsEnabled(enabled)
         }
     }
 

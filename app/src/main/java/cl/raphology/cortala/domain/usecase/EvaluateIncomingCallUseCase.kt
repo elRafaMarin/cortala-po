@@ -6,7 +6,8 @@ import cl.raphology.cortala.domain.ScreeningDecision
 import cl.raphology.cortala.domain.repository.CallBlockerRepository
 
 /**
- * Caso de uso que evalúa llamadas entrantes y registra las llamadas bloqueadas.
+ * Caso de uso que evalúa llamadas entrantes (Lista Blanca, Lista Negra, Internacional,
+ * Desconocidos y Llamada Repetida) y registra las llamadas bloqueadas.
  */
 class EvaluateIncomingCallUseCase(
     private val repository: CallBlockerRepository
@@ -15,10 +16,18 @@ class EvaluateIncomingCallUseCase(
         rawIncomingNumber: String?,
         contactLookup: ContactLookup
     ): ScreeningDecision {
+        val prefs = repository.getProtectionPreferences()
         val evaluator = CallScreeningEvaluator(
             getActiveRules = { repository.getEnabledRules() },
-            isBlockUnknownEnabled = { repository.isBlockUnknownEnabled() },
-            contactLookup = contactLookup
+            isBlockUnknownEnabled = { prefs.blockUnknownNumbers },
+            contactLookup = contactLookup,
+            getAllowedNumbers = { repository.getAllAllowedNumbersSnapshot() },
+            isAllowRepeatedCallsEnabled = { prefs.allowRepeatedCalls },
+            isBlockInternationalEnabled = { prefs.blockInternationalCalls },
+            getCountryCallingCode = { prefs.countryCallingCode },
+            hasRecentBlockedCall = { phoneNumber, sinceMillis ->
+                repository.hasRecentBlockedCall(phoneNumber, sinceMillis)
+            }
         )
         return evaluator.evaluate(rawIncomingNumber)
     }

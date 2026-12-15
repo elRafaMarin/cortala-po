@@ -1,6 +1,10 @@
 package cl.raphology.cortala.ui.screens.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,10 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhoneLocked
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -41,8 +48,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +79,10 @@ import cl.raphology.cortala.util.PermissionHelper
 fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToPermissions: () -> Unit,
+    onOpenTodayHistory: () -> Unit,
+    onOpenAllHistory: () -> Unit,
+    onOpenBlacklist: () -> Unit,
+    onOpenWhitelist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -124,8 +139,12 @@ fun HomeScreen(
             item {
                 BlockUnknownControlCard(
                     isEnabled = uiState.blockUnknownEnabled,
+                    allowRepeatedCalls = uiState.allowRepeatedCallsEnabled,
+                    blockInternational = uiState.blockInternationalEnabled,
+                    countryCallingCode = uiState.countryCallingCode,
                     hasReadContactsPermission = uiState.requirementsStatus.hasReadContacts,
                     onToggle = viewModel::setBlockUnknownEnabled,
+                    onToggleRepeatedCalls = viewModel::setAllowRepeatedCallsEnabled,
                     onNavigateToPermissions = onNavigateToPermissions
                 )
             }
@@ -134,7 +153,12 @@ fun HomeScreen(
                 QuickSummarySection(
                     blockedToday = uiState.blockedTodayCount,
                     totalBlocked = uiState.totalBlockedCount,
-                    activeRulesCount = uiState.activeRulesCount
+                    activeRulesCount = uiState.activeRulesCount,
+                    allowedNumbersCount = uiState.allowedNumbersCount,
+                    onOpenTodayHistory = onOpenTodayHistory,
+                    onOpenAllHistory = onOpenAllHistory,
+                    onOpenBlacklist = onOpenBlacklist,
+                    onOpenWhitelist = onOpenWhitelist
                 )
             }
 
@@ -307,8 +331,12 @@ private fun ProtectionHeroCard(
 @Composable
 private fun BlockUnknownControlCard(
     isEnabled: Boolean,
+    allowRepeatedCalls: Boolean,
+    blockInternational: Boolean,
+    countryCallingCode: String,
     hasReadContactsPermission: Boolean,
     onToggle: (Boolean) -> Unit,
+    onToggleRepeatedCalls: (Boolean) -> Unit,
     onNavigateToPermissions: () -> Unit
 ) {
     ElevatedCard(
@@ -371,6 +399,47 @@ private fun BlockUnknownControlCard(
                 )
             }
 
+            if (isEnabled) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Dejar pasar si insiste (2ª llamada en 3 min)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Evita perder urgencias reales si un desconocido vuelve a llamar de inmediato.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = allowRepeatedCalls,
+                        onCheckedChange = onToggleRepeatedCalls
+                    )
+                }
+            }
+
+            if (blockInternational) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "Filtro internacional activo (país base: $countryCallingCode)",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             if (isEnabled && !hasReadContactsPermission) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -416,7 +485,12 @@ private fun BlockUnknownControlCard(
 private fun QuickSummarySection(
     blockedToday: Int,
     totalBlocked: Int,
-    activeRulesCount: Int
+    activeRulesCount: Int,
+    allowedNumbersCount: Int,
+    onOpenTodayHistory: () -> Unit,
+    onOpenAllHistory: () -> Unit,
+    onOpenBlacklist: () -> Unit,
+    onOpenWhitelist: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -434,7 +508,13 @@ private fun QuickSummarySection(
                 value = blockedToday.toString(),
                 icon = Icons.Rounded.Shield,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
+                pressedContainerColor = lerp(
+                    MaterialTheme.colorScheme.primaryContainer,
+                    MaterialTheme.colorScheme.primary,
+                    0.26f
+                ),
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                onClick = onOpenTodayHistory,
                 modifier = Modifier.weight(1f)
             )
             KpiStatCard(
@@ -442,57 +522,49 @@ private fun QuickSummarySection(
                 value = totalBlocked.toString(),
                 icon = Icons.Rounded.History,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                pressedContainerColor = lerp(
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    MaterialTheme.colorScheme.secondary,
+                    0.26f
+                ),
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = onOpenAllHistory,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        Card(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Block,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(8.dp)
-                                .size(18.dp)
-                        )
-                    }
-                    Text(
-                        text = "Reglas activas",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Text(
-                    text = activeRulesCount.toString(),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
+            KpiStatCard(
+                title = "Lista Negra",
+                value = activeRulesCount.toString(),
+                icon = Icons.Rounded.Block,
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                pressedContainerColor = lerp(
+                    MaterialTheme.colorScheme.errorContainer,
+                    MaterialTheme.colorScheme.error,
+                    0.22f
+                ),
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                onClick = onOpenBlacklist,
+                modifier = Modifier.weight(1f)
+            )
+            KpiStatCard(
+                title = "Lista Blanca",
+                value = allowedNumbersCount.toString(),
+                icon = Icons.Rounded.VerifiedUser,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                pressedContainerColor = lerp(
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    MaterialTheme.colorScheme.tertiary,
+                    0.26f
+                ),
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                onClick = onOpenWhitelist,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -502,14 +574,41 @@ private fun KpiStatCard(
     title: String,
     value: String,
     icon: ImageVector,
-    containerColor: androidx.compose.ui.graphics.Color,
-    contentColor: androidx.compose.ui.graphics.Color,
+    containerColor: Color,
+    pressedContainerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val animatedContainerColor by animateColorAsState(
+        targetValue = if (isPressed) pressedContainerColor else containerColor,
+        label = "kpi_container_color"
+    )
+    val animatedScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        label = "kpi_press_scale"
+    )
+
     Card(
-        modifier = modifier,
+        onClick = onClick,
+        interactionSource = interactionSource,
+        modifier = modifier.graphicsLayer {
+            scaleX = animatedScale
+            scaleY = animatedScale
+        },
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
+        colors = CardDefaults.cardColors(containerColor = animatedContainerColor),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = 2.dp,
+            pressedElevation = 0.dp
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = contentColor.copy(alpha = if (isPressed) 0.35f else 0.14f)
+        )
     ) {
         Column(
             modifier = Modifier
@@ -517,12 +616,24 @@ private fun KpiStatCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor.copy(alpha = 0.85f),
-                modifier = Modifier.size(20.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor.copy(alpha = 0.9f),
+                    modifier = Modifier.size(20.dp)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Ir a $title",
+                    tint = contentColor.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Text(
                 text = value,
                 style = MaterialTheme.typography.displaySmall,
@@ -531,7 +642,7 @@ private fun KpiStatCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
-                color = contentColor.copy(alpha = 0.9f)
+                color = contentColor.copy(alpha = 0.92f)
             )
         }
     }
