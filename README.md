@@ -1,59 +1,62 @@
-# ¡Córtala Po! (Android 15 · Xiaomi HyperOS · Chile)
+# ¡Córtala Po!
 
-Aplicación nativa Android en **Kotlin** y **Jetpack Compose (Material 3)** para el bloqueo local de llamadas no deseadas mediante `CallScreeningService`, **Room**, **Jetpack DataStore Preferences** y arquitectura limpia en capas (**MVVM + Clean Architecture ligera**), sin servidores externos ni recopilación de datos.
+Aplicación nativa Android en **Kotlin** y **Jetpack Compose (Material 3)** para el bloqueo local de llamadas no deseadas mediante `CallScreeningService`, **Room**, **Jetpack DataStore Preferences** y arquitectura limpia en capas (**MVVM + Clean Architecture ligera**). Funciona **100% en el dispositivo**, sin servidores externos ni recopilación de datos.
 
 - **Nombre de la app:** `¡Córtala Po!`
 - **Paquete / `applicationId`:** `cl.raphology.cortala`
+- **Compatibilidad:** Android 10 (API 29) hasta Android 15 (API 35) y superiores
 - **Versión:** `1.0.0` (`versionCode = 1`)
 - **Autor:** `Raphology (@elRafaMarin)`
 
+## Características principales
+
+- **Filtrado nativo sin interrupciones (`CallScreeningService`):** intercepta llamadas entrantes antes de que suene el teléfono, rechaza el intento y oculta la notificación de llamada perdida manteniendo el registro en el historial.
+- **Normalización para Chile (`+56` / `56`):** compara reglas de prefijos comerciales (ej. `809`, `600`, `44`, `+5644`), códigos de área (`2`, `32`) o números completos contra el número original y su formato local normalizado.
+- **Bloqueo opcional de números desconocidos:** rechaza llamadas de números que no estén en la agenda (`ContactsContract.PhoneLookup`) y números privados/ocultos.
+- **Importación masiva:** permite migrar listas de prefijos o números pegando texto separado por comas, punto y coma o saltos de línea.
+- **Diagnóstico del dispositivo:** identifica automáticamente marca, modelo, capa/sistema operativo, versión de Android/API, parche de seguridad y estado de optimización de batería.
+- **Interfaz Material 3:** 4 pestañas principales (**Inicio**, **Reglas**, **Historial**, **Configuración**) + ventana dedicada para gestionar **Permisos y rol del sistema**.
+
 ## Arquitectura y Estructura del Proyecto
 
-La aplicación separa estrictamente la lógica de negocio pura de las implementaciones de plataforma, persistencia y UI dentro de `app/src/main/java/cl/raphology/cortala/`:
+El proyecto separa la lógica de negocio pura de las implementaciones de plataforma, persistencia y presentación en `app/src/main/java/cl/raphology/cortala/`:
 
 - **`domain/` (Capa de dominio pura, sin dependencias Android):**
   - `domain/model/`: modelos inmutables `BlockedRule`, `BlockedCallLog`, `DeviceInfo`, `ServiceRequirementsStatus`, `AddRuleResult` y `BulkImportResult` (`RuleResults.kt`).
   - `domain/repository/`: contratos `CallBlockerRepository` y `DeviceInfoRepository`.
-  - `domain/usecase/`: casos de uso `ObserveDashboardMetricsUseCase`, `ManageRulesUseCase`, `ManageHistoryUseCase`, `GetDeviceInfoUseCase` y `EvaluateIncomingCallUseCase`.
-  - `domain/PhoneNumberNormalizer.kt`: limpia espacios/guiones/paréntesis, normaliza números chilenos removiendo `+56` / `56` y valida importaciones masivas.
-  - `domain/CallScreeningEvaluator.kt`: evalúa primero las reglas activas por prefijo/número (Regla 1) y luego los números desconocidos o privados/ocultos si el interruptor está activo (Regla 2).
+  - `domain/usecase/`: `ObserveDashboardMetricsUseCase`, `ManageRulesUseCase`, `ManageHistoryUseCase`, `GetDeviceInfoUseCase` y `EvaluateIncomingCallUseCase`.
+  - `domain/PhoneNumberNormalizer.kt` y `domain/CallScreeningEvaluator.kt`.
 - **`data/` (Capa de datos y persistencia local):**
-  - `data/local/`: base de datos `AppDatabase` (`cortala_po.db`), entidades `BlockedRuleEntity` y `BlockedCallLogEntity`, y DAOs `BlockedRuleDao` y `BlockedCallLogDao`.
-  - `data/preferences/`: `UserPreferencesRepository` (`cortala_po_preferences`) con Jetpack DataStore Preferences.
-  - `data/mapper/`: `CallBlockerMappers.kt` para conversión bidireccional entre entidades Room y modelos de dominio.
-  - `data/repository/DefaultCallBlockerRepository.kt`: implementación por defecto de `CallBlockerRepository` sobre Room y DataStore.
-  - `data/device/AndroidDeviceInfoRepository.kt`: implementación de `DeviceInfoRepository` en `Dispatchers.IO`.
+  - `data/local/`: `AppDatabase` (`cortala_po.db`), entidades `BlockedRuleEntity` y `BlockedCallLogEntity`, y DAOs `BlockedRuleDao` y `BlockedCallLogDao`.
+  - `data/preferences/`: `UserPreferencesRepository` (`cortala_po_preferences`) sobre Jetpack DataStore Preferences.
+  - `data/mapper/`: `CallBlockerMappers.kt`.
+  - `data/repository/DefaultCallBlockerRepository.kt` y `data/device/AndroidDeviceInfoRepository.kt`.
 - **`util/` (Utilidades de plataforma):**
-  - `util/DeviceInfoProvider.kt`: recopila marca/modelo, versión de Android/API, parche de seguridad, estado de batería en vivo, ABI/codename y detecta la capa OEM Xiaomi mediante `ro.mi.os.version.name` (`HyperOS`), con respaldo incremental y MIUI.
-  - `util/PermissionHelper.kt`: inspecciona `RoleManager.ROLE_CALL_SCREENING` y permisos runtime, y construye *intents* de ajustes de la app, batería e Inicio Automático de Xiaomi/HyperOS.
-- **`service/` (Servicio de interceptación):**
-  - `service/CustomCallScreeningService.kt`: intercepta llamadas entrantes (`DIRECTION_INCOMING`), ejecuta `EvaluateIncomingCallUseCase`, responde mediante `CallResponse.Builder()` y registra el bloqueo en Room.
-- **`di/` (Inyección de dependencias):**
-  - `di/AppContainer.kt`: contenedor manual ligero que instancia repositorios, base de datos, preferencias y casos de uso.
-- **`ui/` (Interfaz Material 3 y navegación):**
-  - `ui/navigation/CortalaNavGraph.kt`: navegación inferior (`NavigationBar`) con **4 pestañas** principales (`Inicio`, `Reglas`, `Historial`, `Configuración`) más la **ventana dedicada de Permisos** (`PermissionsScreen.kt`, ruta `"permissions"`), en la cual se oculta la barra de navegación inferior.
-  - `ui/screens/home/HomeScreen.kt`: estado operativo de protección, interruptor de bloqueo de números desconocidos, resumen rápido de métricas y la **Ficha del Dispositivo** (`DeviceInfoCard.kt`).
-  - `ui/screens/rules/RulesScreen.kt`: gestión de reglas de prefijo/número y carga masiva.
-  - `ui/screens/history/HistoryScreen.kt`: registro y limpieza del historial de llamadas bloqueadas.
-  - `ui/screens/settings/SettingsScreen.kt`: acceso a la ventana de Permisos, tarjeta de **Optimización y sistema** y tarjeta **Acerca de** (`¡Córtala Po! · versión v1.0.0`, `Creado por Raphology (@elRafaMarin)`).
-  - `ui/screens/permissions/PermissionsScreen.kt`: flujo guiado dedicado para `ROLE_CALL_SCREENING`, permisos (`READ_CONTACTS`, `READ_PHONE_STATE`, `READ_CALL_LOG`) y guía de ajustes restringidos en Android 15.
-  - `ui/components/DeviceInfoCard.kt`: ficha visual del equipo sobre `res/drawable-nodpi/bg_device_card_smartphone.png` con *scrim* oscuro de alto contraste.
-  - `ui/components/CortalaBrandMark.kt`: insignia oficial de **¡Córtala Po!** (`ic_brand_cortala_po.png`) reutilizada en **Inicio** y **Acerca de**.
+  - `util/DeviceInfoProvider.kt`: recopila información del dispositivo, versión de Android/API, parche de seguridad, estado de batería en vivo y detección de capa del fabricante cuando está disponible.
+  - `util/PermissionHelper.kt`: inspecciona `RoleManager.ROLE_CALL_SCREENING` y permisos en tiempo de ejecución, y expone accesos directos a los ajustes del sistema.
+- **`service/` y `di/`:**
+  - `service/CustomCallScreeningService.kt`: servicio registrado con `android.permission.BIND_SCREENING_SERVICE` e intent-filter `android.telecom.CallScreeningService`.
+  - `di/AppContainer.kt`: contenedor de inyección de dependencias manual.
+- **`ui/` (Interfaz Jetpack Compose Material 3):**
+  - `ui/navigation/CortalaNavGraph.kt`: navegación inferior de 4 pestañas + ruta dedicada `"permissions"`.
+  - `ui/screens/`: `home/`, `rules/`, `history/`, `settings/`, `permissions/`.
+  - `ui/components/`: `DeviceInfoCard.kt` y `CortalaBrandMark.kt`.
+  - `ui/theme/`: soporte de tema claro/oscuro y *Dynamic Color* en Android 12+.
 
-## Identidad Visual, Recursos y Manifiesto
+## Identidad Visual y Recursos
 
-- **Ícono oficial (*El Manotazo*) adaptable y monocromático:**
+- **Ícono adaptable y monocromático (*El Manotazo*):**
   - `app/src/main/res/drawable/ic_launcher_background.xml`: fondo sólido `#232931`.
-  - `app/src/main/res/drawable-nodpi/ic_launcher_foreground.png`: arte de alta resolución extraído de `imagenes/Iconografía.png` centrado en la zona segura de Adaptive Icon (`432×432` px).
-  - `app/src/main/res/drawable/ic_launcher_monochrome.xml`: silueta plana blanca (auricular + mano en alto) para íconos temáticos de Android 13–15.
-  - `app/src/main/res/drawable-nodpi/ic_brand_cortala_po.png`: ícono cuadrado limpio (`512×512` px) usado en la interfaz.
-  - `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` y `ic_launcher_round.xml`: vinculan fondo, primer plano y monocromo.
-- **Imagen de ficha técnica:** `app/src/main/res/drawable-nodpi/bg_device_card_smartphone.png`.
+  - `app/src/main/res/drawable-nodpi/ic_launcher_foreground.png`: capa principal de alta resolución (`432×432` px).
+  - `app/src/main/res/drawable/ic_launcher_monochrome.xml`: variante monocromática para íconos temáticos (Android 13+).
+  - `app/src/main/res/drawable-nodpi/ic_brand_cortala_po.png`: marca oficial usada en la interfaz.
+- **Imagen de ficha del dispositivo:** `app/src/main/res/drawable-nodpi/bg_device_card_smartphone.png`.
 - **Manifiesto y SDK (`app/build.gradle.kts` y `app/src/main/AndroidManifest.xml`):**
-  - `compileSdk = 35`, `targetSdk = 35`, `minSdk = 29`.
-  - Declara `READ_CONTACTS`, `READ_PHONE_STATE`, `READ_CALL_LOG` y registra `CustomCallScreeningService` con `android.permission.BIND_SCREENING_SERVICE` y el intent-filter `android.telecom.CallScreeningService`.
+  - `minSdk = 29`, `compileSdk = 35`, `targetSdk = 35`.
+  - Permisos declarados: `READ_CONTACTS`, `READ_PHONE_STATE`, `READ_CALL_LOG`.
+  - Servicio protegido con `android.permission.BIND_SCREENING_SERVICE`.
 
-## Pruebas Unitarias (QA)
+## Pruebas Unitarias
 
 Suite local de **26 pruebas unitarias (`@Test`) en 4 archivos** bajo `app/src/test/java/cl/raphology/cortala/`:
 
@@ -62,21 +65,23 @@ Suite local de **26 pruebas unitarias (`@Test`) en 4 archivos** bajo `app/src/te
 3. `domain/ManageRulesUseCaseTest.kt` (**4** `@Test`)
 4. `util/DeviceInfoProviderTest.kt` (**8** `@Test`)
 
-## Cómo compilar
+## Compilación e Instalación
+
+Requiere **JDK 17** y **Android SDK Platform 35**.
 
 ```powershell
+# Ejecutar pruebas unitarias y compilar APK debug
 .\gradlew.bat clean testDebugUnitTest assembleDebug --no-daemon
 ```
 
-El APK compilado queda en `app/build/outputs/apk/debug/app-debug.apk`.
+El APK compilado se genera en `app/build/outputs/apk/debug/app-debug.apk`. Para instalar por USB con `adb`:
 
-## Configuración recomendada en Xiaomi HyperOS (Android 15)
+```powershell
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
-1. **Ajustes restringidos (si instalas mediante APK):**
-   `Ajustes > Aplicaciones > Administrar aplicaciones > ¡Córtala Po! > menú ⋮ (esquina superior derecha) > Permitir ajustes restringidos`.
-2. **Rol del sistema y permisos:**
-   En **Inicio** (botón **Configurar permisos**) o en **Configuración > Permisos y rol del sistema**, asigna el rol de filtro de llamadas y concede los permisos solicitados.
-3. **Batería e Inicio Automático en HyperOS:**
-   - **Ahorro de batería:** **Sin restricciones**.
-   - **Inicio automático en segundo plano:** **Activado**.
-   - Desactivar **Pausar actividad si no se usa**.
+## Configuración recomendada tras instalar
+
+1. **Rol del sistema y permisos:** abre **¡Córtala Po!**, entra a **Configuración → Permisos y rol del sistema** (o pulsa **Configurar permisos** en **Inicio**), asigna la app como **Identificador de llamadas y spam** (`ROLE_CALL_SCREENING`) y concede los permisos solicitados.
+2. **Instalación manual por APK (Android 13–15+):** si el sistema bloquea el rol o permisos sensibles al instalar fuera de Play Store, ve a *Información de la app → menú ⋮ (esquina superior derecha) → Permitir ajustes restringidos*.
+3. **Ahorro de batería según fabricante:** en equipos con gestión agresiva en segundo plano (Samsung, Xiaomi/HyperOS, OPPO/Realme, HONOR, etc.), configura la batería de la app en **Sin restricciones** y desactiva la opción de pausar actividad si no se usa.
